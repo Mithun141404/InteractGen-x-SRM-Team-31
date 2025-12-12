@@ -4,7 +4,7 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "dev": "nodemon --watch src --exec ts-node src/server.ts",
+    "dev": "tsx watch src/server.ts",
     "build": "tsc -b",
     "start": "tsc -b && node dist/server.js",
     "seed": "npm run build && node dist/seed/seed.js",
@@ -29,6 +29,7 @@
     "@types/node": "^25.0.1",
     "nodemon": "^3.1.11",
     "ts-node": "^10.9.2",
+    "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   }
 }

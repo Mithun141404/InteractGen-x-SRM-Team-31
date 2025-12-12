@@ -2,6 +2,16 @@ import {} from "express";
 import prisma from "../utils/prisma.js";
 import { generateEmbedding } from "../utils/embeddings.js";
 import { cosineSimilarity } from "../utils/similarity.js";
+const parseJSON = (str) => {
+    if (!str)
+        return null;
+    try {
+        return JSON.parse(str);
+    }
+    catch {
+        return null;
+    }
+};
 export const search = async (req, res) => {
     const query = req.query.q;
     if (!query) {
@@ -10,9 +20,13 @@ export const search = async (req, res) => {
     // 1. Generate embedding for user query
     const queryEmbedding = await generateEmbedding(query);
     // 2. Fetch blogs with embeddings
-    const blogs = await prisma.blogPost.findMany({
+    const blogsRaw = await prisma.blogPost.findMany({
         where: { embedding: { not: null } }
     });
+    const blogs = blogsRaw.map(b => ({
+        ...b,
+        embedding: parseJSON(b.embedding)
+    }));
     // 3. Compute similarity for each blog
     const scored = blogs.map((blog) => ({
         ...blog,
@@ -20,10 +34,14 @@ export const search = async (req, res) => {
     }));
     // 4. Sort by similarity (descending)
     scored.sort((a, b) => b.score - a.score);
+    // 4b. Filter noise (Threshold)
+    const results = scored
+        .filter(r => r.score > 0.35)
+        .slice(0, 10);
     // 5. Return top results
     res.json({
         query,
-        results: scored.slice(0, 10) // top 10 semantic results
+        results
     });
 };
 //# sourceMappingURL=search.controller.js.map

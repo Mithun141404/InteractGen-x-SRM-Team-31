@@ -1,5 +1,7 @@
 import prisma from "../utils/prisma.js";
 
+const stringify = (val: any) => JSON.stringify(val);
+
 async function main() {
   console.log("🌱 Seeding database...");
 
@@ -14,8 +16,8 @@ async function main() {
     data: {
       name: "Cryptography",
       slug: "cryptography",
-      blogPostIds: [],
-      relatedIds: [],
+      blogPostIds: stringify([]),
+      relatedIds: stringify([]),
     },
   });
 
@@ -23,8 +25,8 @@ async function main() {
     data: {
       name: "Security",
       slug: "security",
-      blogPostIds: [],
-      relatedIds: [],
+      blogPostIds: stringify([]),
+      relatedIds: stringify([]),
     },
   });
 
@@ -32,8 +34,8 @@ async function main() {
     data: {
       name: "Artificial Intelligence",
       slug: "ai",
-      blogPostIds: [],
-      relatedIds: [],
+      blogPostIds: stringify([]),
+      relatedIds: stringify([]),
     },
   });
 
@@ -46,9 +48,9 @@ async function main() {
       slug: "intro-cryptography",
       content: "Cryptography is the science of secure communication...",
       excerpt: "Cryptography basics...",
-      conceptIds: [cryptography.id],
-      relatedIds: [],
-      embedding: null, // we will fill this later when we add semantic search
+      conceptIds: stringify([cryptography.id]),
+      relatedIds: stringify([]),
+      embedding: null,
     },
   });
 
@@ -58,8 +60,8 @@ async function main() {
       slug: "how-encryption-works",
       content: "Encryption protects data by converting it into unreadable form...",
       excerpt: "How modern encryption works...",
-      conceptIds: [cryptography.id, security.id],
-      relatedIds: [],
+      conceptIds: stringify([cryptography.id, security.id]),
+      relatedIds: stringify([]),
       embedding: null,
     },
   });
@@ -70,8 +72,8 @@ async function main() {
       slug: "ai-in-security",
       content: "AI is revolutionizing intrusion detection and threat analysis...",
       excerpt: "AI's impact on modern security...",
-      conceptIds: [ai.id, security.id],
-      relatedIds: [],
+      conceptIds: stringify([ai.id, security.id]),
+      relatedIds: stringify([]),
       embedding: null,
     },
   });
@@ -79,53 +81,54 @@ async function main() {
   console.log("✔ BlogPosts created");
 
   // Step 3: Create Relations
+  // For SQLite simple seeding, we just overwrite the field with the final array
 
   // Concept → BlogPost mapping
   await prisma.concept.update({
     where: { id: cryptography.id },
-    data: { blogPostIds: { push: [blog1.id, blog2.id] } },
+    data: { blogPostIds: stringify([blog1.id, blog2.id]) },
   });
 
   await prisma.concept.update({
     where: { id: security.id },
-    data: { blogPostIds: { push: [blog2.id, blog3.id] } },
+    data: { blogPostIds: stringify([blog2.id, blog3.id]) },
   });
 
   await prisma.concept.update({
     where: { id: ai.id },
-    data: { blogPostIds: { push: [blog3.id] } },
+    data: { blogPostIds: stringify([blog3.id]) },
   });
 
   // Related Concepts
   await prisma.concept.update({
     where: { id: cryptography.id },
-    data: { relatedIds: { push: [security.id] } },
+    data: { relatedIds: stringify([security.id]) },
   });
 
   await prisma.concept.update({
     where: { id: security.id },
-    data: { relatedIds: { push: [cryptography.id, ai.id] } },
+    data: { relatedIds: stringify([cryptography.id, ai.id]) },
   });
 
   await prisma.concept.update({
     where: { id: ai.id },
-    data: { relatedIds: { push: [security.id] } },
+    data: { relatedIds: stringify([security.id]) },
   });
 
   // Related Blogs (semantic relations)
   await prisma.blogPost.update({
     where: { id: blog1.id },
-    data: { relatedIds: { push: [blog2.id] } },
+    data: { relatedIds: stringify([blog2.id]) },
   });
 
   await prisma.blogPost.update({
     where: { id: blog2.id },
-    data: { relatedIds: { push: [blog1.id, blog3.id] } },
+    data: { relatedIds: stringify([blog1.id, blog3.id]) },
   });
 
   await prisma.blogPost.update({
     where: { id: blog3.id },
-    data: { relatedIds: { push: [blog2.id] } },
+    data: { relatedIds: stringify([blog2.id]) },
   });
 
   console.log("✔ Relations created");

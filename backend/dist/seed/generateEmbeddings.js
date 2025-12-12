@@ -8,7 +8,7 @@ async function main() {
         const vector = await generateEmbedding(text);
         await prisma.blogPost.update({
             where: { id: post.id },
-            data: { embedding: vector },
+            data: { embedding: JSON.stringify(vector) }, // Serialize for SQLite
         });
         console.log(`✔ Updated embedding for: ${post.title}`);
     }

@@ -3,28 +3,32 @@ generator client {
 }
 
 datasource db {
-  provider = "mongodb"
-  url      = env("DATABASE_URL")
+  provider = "sqlite"
+  url      = "file:./dev.db"
 }
 
 model Concept {
-  id          String     @id @default(auto()) @map("_id") @db.ObjectId
+  id          String     @id @default(uuid())
   name        String
   slug        String?
-  blogPostIds String[]   @default([])
-  relatedIds  String[]   @default([])
-  embedding   Json?   
+  // Stores IDs as JSON string since SQLite doesn't support arrays
+  blogPostIds String     @default("[]") 
+  relatedIds  String     @default("[]")
+  // Using String for embedding in SQLite (it will be JSON.stringified)
+  embedding   String?   
   createdAt   DateTime   @default(now())
 }
 
 model BlogPost {
-  id          String     @id @default(auto()) @map("_id") @db.ObjectId
+  id          String     @id @default(uuid())
   title       String
   slug        String?
   content     String
   excerpt     String?
-  conceptIds  String[]   @default([])
-  relatedIds  String[]   @default([])
-  embedding   Json?
+  // Stores IDs as JSON string
+  conceptIds  String     @default("[]") 
+  relatedIds  String     @default("[]")
+  // Using String for embedding
+  embedding   String?
   createdAt   DateTime   @default(now())
 }

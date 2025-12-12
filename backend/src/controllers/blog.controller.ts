@@ -3,6 +3,18 @@ import prisma from "../utils/prisma.js";
 import { generateEmbedding } from "../utils/embeddings.js";
 import { cosineSimilarity } from "../utils/similarity.js";
 
+// Helper to parse/stringify because SQLite stores arrays/json as strings
+// Helper to parse/stringify because SQLite stores arrays/json as strings
+const parseJSON = (str: string | null): any => {
+  if (!str) return null;
+  try {
+    return JSON.parse(str);
+  } catch (e) {
+    return null;
+  }
+};
+const stringifyJSON = (val: any) => JSON.stringify(val);
+
 // GET /blogs/:id
 export const getBlogById = async (req: Request, res: Response) => {
   try {
@@ -12,23 +24,48 @@ export const getBlogById = async (req: Request, res: Response) => {
       return res.status(400).json({ error: "id is required" });
     }
 
-    const blog = await prisma.blogPost.findUnique({
+    const blogRaw = await prisma.blogPost.findUnique({
       where: { id },
     });
 
-    if (!blog) {
+    if (!blogRaw) {
       return res.status(404).json({ error: "Blog not found" });
     }
 
+    // Parse stored JSON strings
+    const conceptIds = (parseJSON(blogRaw.conceptIds) || []) as string[];
+    const relatedIds = (parseJSON(blogRaw.relatedIds) || []) as string[];
+    const blog = {
+      ...blogRaw,
+      conceptIds,
+      relatedIds,
+      embedding: parseJSON(blogRaw.embedding) as number[] | null
+    };
+
     // Fetch related concepts manually
-    const concepts = await prisma.concept.findMany({
-      where: { id: { in: blog.conceptIds } },
+    const conceptsRaw = await prisma.concept.findMany({
+      where: { id: { in: conceptIds } },
     });
 
+    // Parse concepts too
+    const concepts = conceptsRaw.map(c => ({
+      ...c,
+      blogPostIds: (parseJSON(c.blogPostIds) || []) as string[],
+      relatedIds: (parseJSON(c.relatedIds) || []) as string[],
+      embedding: parseJSON(c.embedding) as number[] | null
+    }));
+
     // Fetch related blogs manually
-    const relatedBlogs = await prisma.blogPost.findMany({
-      where: { id: { in: blog.relatedIds } },
+    const relatedBlogsRaw = await prisma.blogPost.findMany({
+      where: { id: { in: relatedIds } },
     });
+
+    const relatedBlogs = relatedBlogsRaw.map(b => ({
+      ...b,
+      conceptIds: (parseJSON(b.conceptIds) || []) as string[],
+      relatedIds: (parseJSON(b.relatedIds) || []) as string[],
+      embedding: parseJSON(b.embedding) as number[] | null
+    }));
 
     return res.json({
       ...blog,
@@ -59,17 +96,22 @@ export const createBlog = async (req: Request, res: Response) => {
     const embedding = await generateEmbedding(`${title}\n\n${content}`);
 
     // ---------------------------------------------
-    // PART A: Concept Auto-Tagging (your existing logic)
+    // PART A: Concept Auto-Tagging
     // ---------------------------------------------
-    const existingConcepts = await prisma.concept.findMany({
+    const existingConceptsRaw = await prisma.concept.findMany({
       where: { embedding: { not: null } }
     });
+
+    const existingConcepts = existingConceptsRaw.map(c => ({
+      ...c,
+      embedding: parseJSON(c.embedding) as number[]
+    }));
 
     const THRESHOLD = 0.50;
     const matchedConceptIds: string[] = [];
 
     for (const concept of existingConcepts) {
-      const conceptVec = concept.embedding as number[] | null;
+      const conceptVec = concept.embedding;
       if (!conceptVec || conceptVec.length !== embedding.length) continue;
 
       const score = cosineSimilarity(embedding, conceptVec);
@@ -83,9 +125,9 @@ export const createBlog = async (req: Request, res: Response) => {
         data: {
           name: title,
           slug: slug ? slug : title.toLowerCase().replace(/\s+/g, "-"),
-          embedding,
-          blogPostIds: [],
-          relatedIds: []
+          embedding: stringifyJSON(embedding),
+          blogPostIds: stringifyJSON([]),
+          relatedIds: stringifyJSON([])
         }
       });
       finalConceptIds = [newConcept.id];
@@ -94,14 +136,19 @@ export const createBlog = async (req: Request, res: Response) => {
     // ---------------------------------------------
     // PART B: Auto-Related Blog Linking
     // ---------------------------------------------
-    const otherBlogs = await prisma.blogPost.findMany({
+    const otherBlogsRaw = await prisma.blogPost.findMany({
       where: { embedding: { not: null } }
     });
+
+    const otherBlogs = otherBlogsRaw.map(b => ({
+      ...b,
+      embedding: parseJSON(b.embedding) as number[]
+    }));
 
     const similarities: { id: string; score: number }[] = [];
 
     for (const oldBlog of otherBlogs) {
-      const oldVec = oldBlog.embedding as number[] | null;
+      const oldVec = oldBlog.embedding;
       if (!oldVec || oldVec.length !== embedding.length) continue;
 
       const score = cosineSimilarity(embedding, oldVec);
@@ -111,57 +158,86 @@ export const createBlog = async (req: Request, res: Response) => {
     // Sort by similarity (high → low)
     similarities.sort((a, b) => b.score - a.score);
 
-    // Pick top-N related blogs (tune N as needed)
+    // Pick top-N related blogs
     const RELATED_COUNT = 3;
     const relatedIds = similarities.slice(0, RELATED_COUNT).map(s => s.id);
 
     // ---------------------------------------------
     // PART C: Create blog entry
     // ---------------------------------------------
-    const blog = await prisma.blogPost.create({
+    const blogRaw = await prisma.blogPost.create({
       data: {
         title,
         slug: slug ? slug : title.toLowerCase().replace(/\s+/g, "-"),
         content,
         excerpt: excerpt ?? null,
-        embedding,
-        conceptIds: finalConceptIds,
-        relatedIds
+        embedding: stringifyJSON(embedding),
+        conceptIds: stringifyJSON(finalConceptIds),
+        relatedIds: stringifyJSON(relatedIds)
       }
     });
+
+    const blog = {
+      ...blogRaw,
+      conceptIds: finalConceptIds,
+      relatedIds: relatedIds,
+      embedding: embedding
+    };
 
     // ---------------------------------------------
     // PART D: Update each related blog to include THIS new blog (bidirectional linking)
     // ---------------------------------------------
     for (const rid of relatedIds) {
-      await prisma.blogPost.update({
-        where: { id: rid },
-        data: {
-          relatedIds: { push: blog.id }
+      const existing = await prisma.blogPost.findUnique({ where: { id: rid } });
+      if (existing) {
+        const currentRelated = (parseJSON(existing.relatedIds) || []) as string[];
+        if (!currentRelated.includes(blog.id)) {
+          currentRelated.push(blog.id);
+          await prisma.blogPost.update({
+            where: { id: rid },
+            data: { relatedIds: stringifyJSON(currentRelated) }
+          });
         }
-      });
+      }
     }
 
     // ---------------------------------------------
     // PART E: Update concepts with this new blog ID
     // ---------------------------------------------
     for (const conceptId of finalConceptIds) {
-      await prisma.concept.update({
-        where: { id: conceptId },
-        data: {
-          blogPostIds: { push: blog.id }
+      const existing = await prisma.concept.findUnique({ where: { id: conceptId } });
+      if (existing) {
+        const currentBlogs = (parseJSON(existing.blogPostIds) || []) as string[];
+        if (!currentBlogs.includes(blog.id)) {
+          currentBlogs.push(blog.id);
+          await prisma.concept.update({
+            where: { id: conceptId },
+            data: { blogPostIds: stringifyJSON(currentBlogs) }
+          });
         }
-      });
+      }
     }
 
     // Return expanded blog with manual relation fetching
-    const concepts = await prisma.concept.findMany({
+    const conceptsRaw = await prisma.concept.findMany({
       where: { id: { in: blog.conceptIds } },
     });
+    const concepts = conceptsRaw.map(c => ({
+      ...c,
+      embedding: parseJSON(c.embedding) as number[] | null,
+      blogPostIds: (parseJSON(c.blogPostIds) || []) as string[],
+      relatedIds: (parseJSON(c.relatedIds) || []) as string[]
+    }));
 
-    const relatedBlogs = await prisma.blogPost.findMany({
+    const relatedBlogsRaw = await prisma.blogPost.findMany({
       where: { id: { in: blog.relatedIds } },
     });
+    const relatedBlogs = relatedBlogsRaw.map(b => ({
+      ...b,
+      embedding: parseJSON(b.embedding) as number[] | null,
+      conceptIds: (parseJSON(b.conceptIds) || []) as string[],
+      relatedIds: (parseJSON(b.relatedIds) || []) as string[]
+    }));
 
     return res.status(201).json({
       ...blog,
